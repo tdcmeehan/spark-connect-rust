@@ -41,9 +41,18 @@ HTML comment `<!-- snippet: no-run -->` on the line directly before it. GitHub a
 do not show that comment, and they keep the Rust highlighting that the brace form loses
 there, so the README uses it. Only a marker on the line directly before a fence counts.
 A fence whose info string starts with `rust` (or `{.rust`) and is neither ```rust```,
-nor that brace form, nor marked, is reported as a failure, not skipped. A fence the
-checker cannot parse (never closed, or in a blockquote or nested in another fence) is
-reported too, rather than swallowing the fences after it.
+nor ```{.rust .async}``` (below), nor that brace form, nor marked, is reported as a
+failure, not skipped. A fence the checker cannot parse (never closed, or in a blockquote
+or nested in another fence) is reported too, rather than swallowing the fences after it.
+
+A block of the async API is fenced as ```{.rust .async}```, which renders as Rust
+too. It is compiled against ``apache-spark-connect-async`` instead, which the script
+builds itself with ``ASYNC_FEATURES``, in a harness that is an ``async fn`` binding
+``session``, ``df``, ``df1`` and ``df2`` the same way. It may name the crates in
+``ASYNC_EXTERNS``. The script takes their rlibs, and the directories of their
+dependencies, from what ``cargo build --message-format=json`` reports, so a block
+compiles against the build it describes. An async block that must be skipped is
+fenced ```{.rust .no-run}``` like any other.
 
 Usage:
     cargo build -p apache-spark-connect
@@ -56,7 +65,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -75,6 +84,8 @@ _CLOSE = re.compile(r"^[ \t]*(?P<marker>`{3,}|~{3,})[ \t]*$")
 # The info string of a snippet that is compiled, and of one that is rendered but not compiled.
 CHECKED_INFO = "rust"
 NO_RUN_INFO = "{.rust .no-run}"
+# The info string of a snippet of the async API, compiled against apache-spark-connect-async.
+ASYNC_INFO = "{.rust .async}"
 # A marker on the line directly before a fence, which skips the fence as NO_RUN_INFO does.
 _NO_RUN_MARKER = re.compile(r"^[ \t]*<!--[ \t]*snippet:[ \t]*no-run[ \t]*-->[ \t]*$")
 
@@ -140,22 +151,22 @@ def fences(text: str) -> tuple[list[Fence], list[tuple[int, str]]]:
 
 
 def snippets(text: str) -> tuple[list[Fence], list[tuple[int, str]]]:
-    """The ```rust``` blocks of the Markdown ``text`` to compile, and the problems to report:
-    the problems of ``fences``, and each fence whose info string starts with ``rust`` or
-    ``{.rust`` but is neither of the two forms that are checked or skipped."""
+    """The ```rust``` and ```{.rust .async}``` blocks of the Markdown ``text`` to compile, and
+    the problems to report: the problems of ``fences``, and each fence whose info string starts
+    with ``rust`` or ``{.rust`` but is none of the forms that are checked or skipped."""
     blocks, problems = fences(text)
     checked = []
     for block in blocks:
         if block.no_run:
             continue
-        if block.info == CHECKED_INFO:
+        if block.info in (CHECKED_INFO, ASYNC_INFO):
             checked.append(block)
         elif block.info.lower().startswith(("rust", "{.rust")) and block.info != NO_RUN_INFO:
             problems.append(
                 (
                     block.line,
-                    f'fence info "{block.info}" is neither "{CHECKED_INFO}" nor "{NO_RUN_INFO}", '
-                    "so it would be skipped",
+                    f'fence info "{block.info}" is none of "{CHECKED_INFO}", "{ASYNC_INFO}" '
+                    f'and "{NO_RUN_INFO}", so it would be skipped',
                 )
             )
     return checked, problems
@@ -191,10 +202,18 @@ def check_block(
     """Compile the snippet ``code`` (the ``idx``-th) in ``tmpdir`` against ``rlib``, the rlib of
     ``apache-spark-connect``, whose dependencies are in the directories ``deps``. Without
     ``rlib``, the snippet is compiled without the crate."""
+    externs = {} if rlib is None else {"spark_connect": rlib}
+    return compile_snippet(HARNESS, code, tmpdir / f"snippet_{idx}.rs", externs, deps)
+
+
+def compile_snippet(
+    harness: str, code: str, src: Path, externs: Mapping[str, Path], deps: Sequence[Path]
+) -> tuple[bool, str]:
+    """Write the snippet ``code`` in ``harness`` to ``src``, and compile it against ``externs``,
+    the rlibs by crate name, whose dependencies are in the directories ``deps``. The metadata is
+    emitted beside ``src``."""
     indented = "\n".join("        " + ln if ln.strip() else ln for ln in code.splitlines())
-    src = tmpdir / f"snippet_{idx}.rs"
-    src.write_text(HARNESS.format(body=indented))
-    out = tmpdir / f"snippet_{idx}.rmeta"
+    src.write_text(harness.format(body=indented))
     r = subprocess.run(
         [
             "rustc",
@@ -204,9 +223,9 @@ def check_block(
             "bin",
             "--emit=metadata",
             *(arg for dep in deps for arg in ("-L", f"dependency={dep}")),
-            *(("--extern", f"spark_connect={rlib}") if rlib is not None else ()),
+            *(arg for crate, rlib in externs.items() for arg in ("--extern", f"{crate}={rlib}")),
             "-o",
-            str(out),
+            str(src.with_suffix(".rmeta")),
             str(src),
         ],
         capture_output=True,
@@ -224,8 +243,20 @@ def crate_artifacts() -> tuple[Path | None, list[Path]]:
     in ``target/debug/deps``, and from Rust 1.100, those of each unit are in a directory of its
     own, ``target/debug/build/<package>/<hash>/out``.
     """
+    built = cargo_artifacts("-p", "apache-spark-connect")
+    if built is None:
+        return None, []
+    rlibs, deps = built
+    rlib = next((path for name, path in reversed(rlibs) if name == "spark_connect"), None)
+    return rlib, deps
+
+
+def cargo_artifacts(*args: str) -> tuple[list[tuple[str, Path]], list[Path]] | None:
+    """The rlibs of ``cargo build <args>``, each with the name of its target, and the
+    directories of all its artifacts, as cargo reports them, of the units that are fresh too.
+    None when the build fails, once the errors of rustc are printed."""
     r = subprocess.run(
-        ["cargo", "build", "-p", "apache-spark-connect", "--message-format=json"],
+        ["cargo", "build", *args, "--message-format=json"],
         cwd=REPO,
         capture_output=True,
         text=True,
@@ -241,9 +272,9 @@ def crate_artifacts() -> tuple[Path | None, list[Path]]:
             if msg.get("reason") == "compiler-message" and message.get("level") == "error":
                 print(message.get("rendered", ""), end="")
         print(r.stderr[-4000:])
-        return None, []
-    rlib = None
-    deps: list[Path] = []
+        return None
+    rlibs: list[tuple[str, Path]] = []
+    dirs: list[Path] = []
     for line in r.stdout.splitlines():
         try:
             msg = json.loads(line)
@@ -255,12 +286,12 @@ def crate_artifacts() -> tuple[Path | None, list[Path]]:
             path = Path(name)
             if (
                 path.suffix in (".rlib", ".rmeta", ".so", ".dylib", ".dll")
-                and path.parent not in deps
+                and path.parent not in dirs
             ):
-                deps.append(path.parent)
-            if msg.get("target", {}).get("name") == "spark_connect" and path.suffix == ".rlib":
-                rlib = path
-    return rlib, deps
+                dirs.append(path.parent)
+            if path.suffix == ".rlib":
+                rlibs.append((msg.get("target", {}).get("name"), path))
+    return rlibs, dirs
 
 
 def markdown_files() -> list[Path]:
@@ -277,6 +308,7 @@ def main() -> int:
 
     # Each failure is (file, line of the fence, message).
     failures: list[tuple[str, int, str]] = []
+    async_blocks: list[tuple[str, Fence]] = []
     checked = 0
     with tempfile.TemporaryDirectory() as td:
         tmpdir = Path(td)
@@ -286,6 +318,9 @@ def main() -> int:
             blocks, problems = snippets(md.read_text())
             failures.extend((rel, line, message) for line, message in problems)
             for block in blocks:
+                if block.info == ASYNC_INFO:
+                    async_blocks.append((rel, block))
+                    continue
                 idx += 1
                 checked += 1
                 ok, err = check_block(block.code, tmpdir, idx, rlib, deps)
@@ -298,6 +333,76 @@ def main() -> int:
 
     print(f"Checked {checked} rust snippet(s); {len(failures)} failed to compile or were refused.")
     for rel, line, message in sorted(failures):
+        print(f"  {rel}:{line}: {message}")
+    return max(1 if failures else 0, check_async_blocks(async_blocks))
+
+
+ASYNC_FEATURES = "blocking,rust-udf"
+# Besides the client: tokio for a runtime, futures for streams of results, serde for
+# typed rows, chrono for dates and timestamps.
+ASYNC_EXTERNS = ("spark_connect_async", "chrono", "futures", "serde", "tokio")
+ASYNC_HARNESS = """#![allow(unused, unused_imports, dead_code, clippy::all)]
+async fn snippet() -> Result<(), Box<dyn std::error::Error>> {{
+    let session = spark_connect_async::Session::builder()
+        .remote("sc://localhost:15002")
+        .connect()
+        .await?;
+    // The ambient names guide fragments assume from a preceding block.
+    let df = session.range(10);
+    let df1 = session.range(10);
+    let df2 = session.range(10);
+    {{
+{body}
+    }}
+    Ok(())
+}}
+
+fn main() {{}}
+"""
+
+
+def async_artifacts() -> tuple[dict[str, Path], list[Path]] | None:
+    """The rlibs of ``ASYNC_EXTERNS`` and the directories of all the artifacts, as cargo
+    reports them for ``cargo build -p apache-spark-connect-async``, fresh units too."""
+    built = cargo_artifacts("-p", "apache-spark-connect-async", "--features", ASYNC_FEATURES)
+    if built is None:
+        return None
+    rlibs, dirs = built
+    externs = {}
+    for crate in ASYNC_EXTERNS:
+        found = {path for name, path in rlibs if name == crate}
+        if len(found) != 1:
+            print(f"!! {len(found)} rlibs of {crate} in the build of apache-spark-connect-async")
+            return None
+        externs[crate] = found.pop()
+    return externs, dirs
+
+
+def check_async_block(
+    code: str, tmpdir: Path, idx: int, externs: Mapping[str, Path], dirs: Sequence[Path]
+) -> tuple[bool, str]:
+    return compile_snippet(ASYNC_HARNESS, code, tmpdir / f"async_snippet_{idx}.rs", externs, dirs)
+
+
+def check_async_blocks(blocks: Sequence[tuple[str, Fence]]) -> int:
+    if not blocks:
+        return 0
+    artifacts = async_artifacts()
+    if artifacts is None:
+        print("!! could not build apache-spark-connect-async for its snippets")
+        return 2
+    failures = []
+    with tempfile.TemporaryDirectory() as td:
+        for idx, (rel, block) in enumerate(blocks, 1):
+            ok, err = check_async_block(block.code, Path(td), idx, *artifacts)
+            if not ok:
+                first = next((ln for ln in err.splitlines() if ln.startswith("error")), err[:200])
+                failures.append((rel, block.line, first))
+    print(
+        f"Checked {len(blocks)} async rust snippet(s) against apache-spark-connect-async; "
+        f"{len(failures)} failed to compile."
+    )
+    for rel, line, message in failures:
         print(f"  {rel}:{line}: {message}")
     return 1 if failures else 0
 

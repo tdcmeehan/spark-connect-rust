@@ -15,6 +15,10 @@ workspace = true
 [lib]
 name = "spark_connect_async"
 
+[package.metadata.docs.rs]
+features = ["blocking", "datafusion", "polars", "rust-udf"]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 spark-connect-core = { package = "apache-spark-connect-core", path = "../spark-connect-core", version = "4.4.0" }
 spark-connect-proto = { package = "apache-spark-connect-proto", path = "../spark-connect-proto", version = "4.4.0" }

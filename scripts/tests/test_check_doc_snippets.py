@@ -243,5 +243,98 @@ class CrateArtifactsTests(unittest.TestCase):
         self.assertIn("error: build failed", printed)
 
 
+class AsyncBlockTests(unittest.TestCase):
+    def test_async_fences_are_checked_in_order_and_not_refused(self):
+        text = (
+            "# Guide\n"
+            "\n"
+            "```{.rust .async}\n"
+            "let first = session.range(3);\n"
+            "```\n"
+            "\n"
+            "```rust\n"
+            "let plain = 1;\n"
+            "```\n"
+            "\n"
+            "```{.rust .no-run}\n"
+            "let skipped = 2;\n"
+            "```\n"
+            "\n"
+            "```{.rust .async}\n"
+            "let second = df.count().await?;\n"
+            "let rows = second;\n"
+            "```\n"
+        )
+        checked, problems = checker.snippets(text)
+        self.assertEqual(
+            [(block.info, block.code) for block in checked],
+            [
+                (checker.ASYNC_INFO, "let first = session.range(3);"),
+                (checker.CHECKED_INFO, "let plain = 1;"),
+                (checker.ASYNC_INFO, "let second = df.count().await?;\nlet rows = second;"),
+            ],
+        )
+        self.assertEqual(problems, [])
+
+    def test_main_compiles_the_async_blocks_against_the_async_crate(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "docs").mkdir()
+            doc = root / "docs" / "a.md"
+            doc.write_text(
+                "```rust\nlet a = 1;\n```\n\n```{.rust .async}\nlet n = df.count();\n```\n"
+            )
+            rlib = root / "libspark_connect.rlib"
+            rlib.write_text("")
+            rustc_error = "error[E0308]: mismatched types\n"
+            with (
+                patch.object(checker, "REPO", root),
+                patch.object(checker, "markdown_files", return_value=[doc]),
+                patch.object(checker, "crate_artifacts", return_value=(rlib, [])),
+                patch.object(checker, "check_block", return_value=(True, "")),
+                patch.object(checker, "async_artifacts", return_value=({}, [])),
+                patch.object(checker, "check_async_block", return_value=(False, rustc_error)),
+                patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                self.assertEqual(checker.main(), 1)
+        self.assertEqual(
+            out.getvalue().splitlines(),
+            [
+                "Checked 1 rust snippet(s); 0 failed to compile or were refused.",
+                "Checked 1 async rust snippet(s) against apache-spark-connect-async; "
+                "1 failed to compile.",
+                "  docs/a.md:5: error[E0308]: mismatched types",
+            ],
+        )
+
+    def test_an_async_crate_that_fails_to_build_fails_the_check(self):
+        block = checker.Fence(1, checker.ASYNC_INFO, "let n = df.count();")
+        with (
+            patch.object(checker, "async_artifacts", return_value=None),
+            patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            self.assertEqual(checker.check_async_blocks([("docs/a.md", block)]), 2)
+        self.assertIn("could not build apache-spark-connect-async", out.getvalue())
+
+
+class AsyncArtifactsTests(unittest.TestCase):
+    def test_a_crate_built_twice_is_refused_as_an_extern(self):
+        artifacts = [(crate, f"/t/{crate}/lib{crate}.rlib") for crate in checker.ASYNC_EXTERNS]
+        artifacts.append(("serde", "/t/other/libserde.rlib"))
+        stdout = "\n".join(
+            json.dumps(
+                {"reason": "compiler-artifact", "target": {"name": name}, "filenames": [path]}
+            )
+            for name, path in artifacts
+        )
+        built = subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
+        with (
+            patch.object(checker.subprocess, "run", return_value=built),
+            patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            self.assertIsNone(checker.async_artifacts())
+        self.assertIn("2 rlibs of serde", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
