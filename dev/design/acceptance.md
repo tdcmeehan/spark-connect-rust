@@ -46,3 +46,23 @@ green across all 371 = done.
 Note: our dev server is Spark 4.0 (installed jars); the CI uses a from-source
 4.1 server. Protocol is compatible for the core; a from-source server can be
 built later for the final certified run.
+
+## The async Rust API
+
+The suite above gates the Python package, which sits on `apache-spark-connect`. The async API,
+`apache-spark-connect-async`, has acceptance of its own (see `dev/design/rust-api.md`):
+
+- **Plan equality with the PySpark-shaped API.** For each method of the async API with a
+  counterpart in `apache-spark-connect`, a test builds both with equal inputs and compares their
+  plans or the requests they send, every SQL function included.
+- **The coverage table is complete.** `dev/parity/rust-api-coverage.csv` gives every public item of
+  `apache-spark-connect` its async equivalent, or excludes it with a reason, and
+  `scripts/gen_rust_api_coverage.py --check` fails on an item without a row. As the no-stub rule of
+  `dev/design/architecture.md` asks, an exclusion is explicit and nothing is stubbed.
+- **The decoding matrix.** Spark's types, with nulls and nested types, read into the async API's
+  values and into serde types (`crates/spark-connect-async/tests/decoding.rs`).
+- **Cancellation.** A dropped call stops its operation on the server at each point of an
+  execution, in both runtime flavors (`crates/spark-connect-async/tests/cancellation.rs`).
+- **End to end.** The async API's tests against a Spark Connect server
+  (`crates/spark-connect-async/tests/e2e_*.rs`), which the "Async API e2e tests" step of
+  `.github/workflows/build_python_connect.yml` runs.

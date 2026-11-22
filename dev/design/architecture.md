@@ -48,10 +48,17 @@ crates/
                         writes, write streams, merge actions, ML and pipeline
                         commands, and WASM UDF construction; execution
                         requests and info; Arrow decoding
+  spark-connect-blocking
+                        `Blocking`: runs a future of the core to completion on
+                        the calling thread, inside a tokio runtime or not
   spark-connect         pure-Rust API mirroring pyspark: dataframe, session,
                         readwriter, catalog and its commands, group, udf/udtf,
                         streaming and its query and manager commands; re-exports
                         the plan-building modules of spark-connect-core
+  spark-connect-async   async API shaped for Rust over the same core: session,
+                        DataFrame, columns, functions, typed results and its own
+                        error type; a blocking form of each call behind its
+                        `blocking` feature
   pyspark-rs            PyO3 bindings -> native module `_pyspark`
 python/
   pyspark/…             thin drop-in package; public modules re-export from

@@ -191,6 +191,9 @@ class MarkdownFilesTests(unittest.TestCase):
         self.assertEqual(files[0], checker.REPO / "README.md")
         self.assertIn(checker.REPO / "docs" / "udfs.md", files)
 
+    def test_the_design_note_of_the_async_api_is_checked(self):
+        self.assertIn(checker.REPO / "dev" / "design" / "rust-api.md", checker.markdown_files())
+
 
 class MainReportTests(unittest.TestCase):
     def test_failures_are_reported_at_the_line_of_the_fence(self):

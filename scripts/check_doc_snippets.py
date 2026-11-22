@@ -20,9 +20,9 @@
 The published guides drifted out of sync with the API (examples that used `lit`
 without importing it, or `SparkSessionBuilder` without a `use`), and nothing in CI
 caught it because the docs workflow only *deploys*. This type-checks every
-```rust``` block of the README and of the docs, including the indented ones of list
-items, admonitions and content tabs, so a doc example can't reference a symbol the
-crate doesn't export.
+```rust``` block of the README, of the docs and of the design note of the async API
+(dev/design/rust-api.md), including the indented ones of list items, admonitions and
+content tabs, so a doc example can't reference a symbol the crate doesn't export.
 
 Each block is wrapped in a small harness that binds ``spark`` and ``df`` (so the
 common "continue from an earlier block" fragments type-check) and is run through
@@ -295,9 +295,10 @@ def cargo_artifacts(*args: str) -> tuple[list[tuple[str, Path]], list[Path]] | N
 
 
 def markdown_files() -> list[Path]:
-    """The Markdown files to check: the README, which GitHub and PyPI show, then the docs."""
+    """The Markdown files to check: the README, which GitHub and PyPI show, then the docs, then
+    the design note of the async API, whose migration guide sets the two APIs side by side."""
     docs = sorted(glob.glob(str(REPO / "docs" / "**" / "*.md"), recursive=True))
-    return [REPO / "README.md", *(Path(md) for md in docs)]
+    return [REPO / "README.md", *(Path(md) for md in docs), REPO / "dev" / "design" / "rust-api.md"]
 
 
 def main() -> int:

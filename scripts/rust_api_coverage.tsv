@@ -1,0 +1,497 @@
+# What the async API has for each public item of the Rust API, read by
+# scripts/gen_rust_api_coverage.py: <pattern> TAB <target>, the first rule whose pattern matches an
+# item deciding it. Paths are relative to spark_connect (patterns) and spark_connect_async (targets).
+# A * of a pattern matches any text; a target with *s decides only the items whose async item exists.
+# The reasons:
+#   Python-only: pandas, Python payloads (UDFs, UDTFs, data sources, listeners), the Python profiler,
+#     Python origins and resource profiles, which a Rust caller can't make;
+#   binding helper, binding getter: hidden or documented for the Python bindings (pickle, copy, PySpark's
+#     errors and reprs), and the getters they read a builder's state back with;
+#   PySpark-shaped variant: format(None) and option(k, None) shapes, which unset a builder's state;
+#   proto-level core builder: the expression and plan builders, protos and bounds of the core, which the
+#     async API's requests go through;
+#   client listener bus: the async API streams the events with events(), with no bus thread;
+#   added upstream after the design; follow-up: ML classes and methods upstream added after this design;
+#   not in the async API yet; follow-up (own design): the session's user context extensions, whose
+#     thread-local and global state the async API would keep on handles instead, as it does tags.
+
+# The errors, the hook and the storage level, which the crate re-exports from the core.
+SparkError	error::Error
+SparkError::<Display>::fmt	error::Error::<Display>::fmt
+SparkError::get_condition	error::Error::error_class
+SparkError::get_error_class	error::Error::error_class
+SparkError::get_sql_state	error::Error::sql_state
+SparkError::sql_state	error::Error::sql_state
+SparkError::get_message	error::Error::message
+SparkError::message	error::Error::message
+SparkError::get_message_parameters	error::Error::message_parameters
+SparkError::get_query_context	error::Error::query_contexts
+SparkError::get_stacktrace	error::Error::server_stack_trace
+SparkError::grpc_code	error::Error::grpc_code
+SparkErrorKind	error::ErrorKind
+SparkError::from_grpc_status	excluded: proto-level core builder
+SparkError::grpc_details	excluded: binding getter
+SparkError::*	excluded: binding helper
+QueryContext	error::QueryContext
+QueryContext::call_site	excluded: Python-only
+QueryContext::context_type	excluded: Python-only
+QueryContext::new	excluded: binding helper
+QueryContext::<From>::from	excluded: proto-level core builder
+QueryContext::*	error::QueryContext
+QueryContextType	excluded: Python-only
+QueryContextType::*	excluded: Python-only
+BreakingChangeInfo	error::BreakingChange
+BreakingChangeInfo::<From>::from	excluded: proto-level core builder
+ServerErrorInfo	error::Error
+ExecutePlanHook	session::ExecutePlanHook
+StorageLevel	actions::StorageLevel
+ArrowInputOptions	excluded: binding helper
+ArrowInputOptions::*	excluded: binding helper
+blocking::*	excluded: binding helper
+
+# The catalog: typed results only, and builders for the database and the pattern.
+catalog::Column	catalog::CatalogColumn
+catalog::Catalog::spark_session	catalog::Catalog::session
+catalog::Catalog::create_external_table*	catalog::Catalog::create_table
+catalog::Catalog::create_table_with	catalog::Catalog::create_table
+catalog::Catalog::*_typed	catalog::Catalog::*
+catalog::Catalog::*_with_database	catalog::Catalog::*
+catalog::Catalog::*_with_pattern	catalog::Catalog::*
+catalog::Catalog::*_in_database	catalog::Catalog::*
+catalog::Catalog::*_with_storage_level	catalog::Catalog::*
+
+# Columns: one lit, std::ops operators, one alias and cast, CASE WHEN as a type of its own.
+column::lit_boolean	column::lit
+column::lit_double	column::lit
+column::lit_string	column::lit
+column::Column::add	column::Column::<Add>::add
+column::Column::sub	column::Column::<Sub>::sub
+column::Column::mul	column::Column::<Mul>::mul
+column::Column::div	column::Column::<Div>::div
+column::Column::modulo	column::Column::<Rem>::rem
+column::Column::neg	column::Column::<Neg>::neg
+column::Column::not	column::Column::<Not>::not
+column::Column::alias_with_metadata	column::Column::alias
+column::Column::aliases	column::Column::alias
+column::Column::name	column::Column::alias
+column::Column::astype	column::Column::cast
+column::Column::cast_str	column::Column::cast
+column::Column::try_cast_str	column::Column::try_cast
+column::Column::endswith	column::Column::ends_with
+column::Column::startswith	column::Column::starts_with
+column::Column::isin	column::Column::is_in
+column::Column::isin_subquery	column::Column::is_in_subquery
+column::Column::when	column::CaseWhen::when
+column::Column::otherwise	column::CaseWhen::otherwise
+column::Column::sent	excluded: binding helper
+column::Column::expression	excluded: proto-level core builder
+column::Column::new	excluded: proto-level core builder
+column::Column::to_proto	excluded: proto-level core builder
+column::Column::try_to_proto	excluded: proto-level core builder
+column::Column::try_to_proto_with_levels	excluded: proto-level core builder
+column::columns_of	excluded: proto-level core builder
+column::expressions_of	excluded: proto-level core builder
+
+# The runtime configuration.
+conf::RuntimeConf	session::RuntimeConfig
+conf::RuntimeConf::get_with_default	session::RuntimeConfig::get
+conf::RuntimeConf::set_pairs	session::RuntimeConfig::set_all
+conf::RuntimeConf::get_many	excluded: binding helper
+conf::RuntimeConf::get_with_defaults	excluded: binding helper
+conf::RuntimeConf::*	session::RuntimeConfig::*
+
+# DataFrames: collect is the Arrow batches, collect_rows the rows; one method per operation.
+dataframe::DataFrame::collect	dataframe::DataFrame::collect_rows
+dataframe::DataFrame::collect_record_batches	dataframe::DataFrame::collect
+dataframe::DataFrame::*_schema_checked	excluded: binding helper
+dataframe::DataFrame::*_with_schema	dataframe::DataFrame::stream
+dataframe::DataFrame::to_arrow	dataframe::DataFrame::collect
+dataframe::DataFrame::to_local_iterator	dataframe::DataFrame::stream
+dataframe::DataFrame::execution_info	stream::RecordBatchStream::execution_info
+dataframe::DataFrame::head	dataframe::DataFrame::take
+dataframe::DataFrame::explain_mode	dataframe::DataFrame::explain
+dataframe::DataFrame::explain_string	dataframe::DataFrame::explain
+dataframe::DataFrame::show_string	dataframe::DataFrame::show
+dataframe::DataFrame::dtypes	dataframe::DataFrame::schema
+dataframe::DataFrame::print_schema	dataframe::DataFrame::schema
+dataframe::DataFrame::is_cached	dataframe::DataFrame::storage_level
+dataframe::DataFrame::broadcast	functions::broadcast
+dataframe::DataFrame::checkpoint_with	dataframe::DataFrame::checkpoint
+dataframe::DataFrame::local_checkpoint*	dataframe::DataFrame::checkpoint
+dataframe::DataFrame::create_*temp_view	dataframe::DataFrame::create_temp_view
+dataframe::DataFrame::register_temp_table	dataframe::DataFrame::create_temp_view
+dataframe::DataFrame::drop_columns	dataframe::DataFrame::drop
+dataframe::DataFrame::dropna	stat::NaFunctions::drop
+dataframe::DataFrame::fillna*	stat::NaFunctions::fill
+dataframe::DataFrame::replace*	stat::NaFunctions::replace
+dataframe::DataFrame::grouping_sets_with_columns	dataframe::DataFrame::grouping_sets
+dataframe::DataFrame::hint_expressions	dataframe::DataFrame::hint
+dataframe::DataFrame::melt	dataframe::DataFrame::unpivot
+dataframe::DataFrame::observe_with	dataframe::DataFrame::observe
+dataframe::DataFrame::order_by	dataframe::DataFrame::sort
+dataframe::DataFrame::where_	dataframe::DataFrame::filter
+dataframe::DataFrame::to	dataframe::DataFrame::to_schema
+dataframe::DataFrame::union_all	dataframe::DataFrame::union
+dataframe::DataFrame::repartition_by_*	dataframe::DataFrame::repartition
+dataframe::DataFrame::sample_opt	dataframe::DataFrame::sample
+dataframe::DataFrame::spark_session	dataframe::DataFrame::session
+dataframe::DataFrame::transpose_with_index	dataframe::DataFrame::transpose
+dataframe::DataFrame::union_by_name_opt	dataframe::DataFrame::union_by_name
+dataframe::DataFrame::with_metadata_json	dataframe::DataFrame::with_metadata
+dataframe::DataFrame::foreach	excluded: Python-only
+dataframe::DataFrame::foreach_partition	excluded: Python-only
+dataframe::DataFrame::map_in_*	excluded: Python-only
+dataframe::DataFrame::clear_plan	excluded: binding helper
+dataframe::DataFrame::deep_copy_with	excluded: binding helper
+dataframe::DataFrame::shallow_copy	excluded: binding helper
+dataframe::DataFrame::from_sent_relation*	excluded: binding helper
+dataframe::DataFrame::unbuildable	excluded: binding helper
+dataframe::DataFrame::union_by_name_unbuildable	excluded: binding helper
+dataframe::DataFrame::exclusive_relation_owners	excluded: binding getter
+dataframe::DataFrame::observations	excluded: binding getter
+dataframe::DataFrame::plan_levels	excluded: binding getter
+dataframe::DataFrame::to_json_dataframe	functions::to_json
+dataframe::DataFrame::html_string	excluded: binding helper
+dataframe::DataFrame::placeholder_relation	excluded: binding helper
+dataframe::DataFrame::from_relation	excluded: proto-level core builder
+dataframe::DataFrame::to_relation	excluded: proto-level core builder
+dataframe::AsOfJoinOptions	options::AsOfJoin
+dataframe::AsOfJoinOptions::new	options::AsOfJoin::new
+dataframe::LocalRowIterator	stream::RecordBatchStream
+dataframe::LocalRowIterator::<Iterator>::next	stream::RecordBatchStream::<Stream>::poll_next
+dataframe::LocalRowIterator::schema	stream::RecordBatchStream::schema
+
+datasource::*	excluded: Python-only
+
+# Expressions are the core's tree, which the async API builds through its Column.
+expression::SortOrder::<From>::from	column::Column::asc
+expression::AsSubquery	dataframe::DataFrame::<AsSubquery>::as_subquery
+expression::Expression::sent	excluded: binding helper
+expression::Expression::try_render	excluded: binding helper
+expression::Expression::try_to_proto_with_levels_and_unbuildable	excluded: binding helper
+expression::Expression::unbuildable	excluded: binding helper
+expression::UnbuildableExpression	excluded: binding helper
+expression::UnbuildableExpression::*	excluded: binding helper
+expression::python_str_repr	excluded: binding helper
+expression::window_spec_repr	excluded: binding helper
+expression::*	excluded: proto-level core builder
+
+# Grouping, statistics and missing values.
+group::CoGroupedData	excluded: Python-only
+group::CoGroupedData::*	excluded: Python-only
+group::NaFunctions	stat::NaFunctions
+group::NaFunctions::replace_literals	stat::NaFunctions::replace
+group::NaFunctions::*	stat::NaFunctions::*
+group::StatFunctions	stat::StatFunctions
+group::StatFunctions::spark_session	excluded: binding getter
+group::StatFunctions::*	stat::StatFunctions::*
+group::GroupedData::apply_in_*	excluded: Python-only
+group::GroupedData::cogroup	excluded: Python-only
+group::GroupedData::transform_with_state*	excluded: Python-only
+group::GroupedData::check_pivot	group::GroupedData::pivot
+group::GroupedData::mean	group::GroupedData::avg
+group::GroupedData::numeric_agg	group::GroupedData::agg
+group::GroupedData::from_parts	excluded: binding helper
+group::GroupedData::dataframe	excluded: binding getter
+group::GroupedData::group_type	excluded: binding getter
+group::GroupedData::grouping_columns	excluded: binding getter
+group::GroupedData::grouping_set_columns	excluded: binding getter
+group::GroupedData::input_columns	excluded: binding getter
+group::GroupedData::pivot_column	excluded: binding getter
+group::GroupedData::pivot_value_columns	excluded: binding getter
+group::GroupedData::spark_session	excluded: binding getter
+
+merge::MergeIntoWriter::merge	merge::MergeIntoWriter::run
+merge::MergeIntoWriter::spark_session	excluded: binding getter
+
+observation::Observation::detached	excluded: binding helper
+observation::Observation::set_handle	excluded: binding helper
+observation::Observation::shallow_copy	excluded: binding helper
+observation::Observation::handle	excluded: binding getter
+observation::Observation::state	excluded: binding getter
+observation::Observation::name_to_observe	excluded: binding helper
+observation::Observation::same	excluded: binding helper
+observation::Observation::set_error	excluded: binding helper
+observation::Observation::start	excluded: binding helper
+observation::Observation::update	excluded: binding helper
+observation::Observation::unnamed	observation::Observation::new
+
+origin::*	excluded: Python-only
+
+# Pipelines: the graph and its definitions are methods of DataflowGraph.
+pipelines::OutputSpec	excluded: proto-level core builder
+pipelines::SinkDetailsSpec	excluded: proto-level core builder
+pipelines::TableDetailsSpec	excluded: proto-level core builder
+pipelines::PipelineRunStream	pipelines::PipelineRun
+pipelines::PipelineRunStream::next_response	pipelines::PipelineRun::<Stream>::poll_next
+pipelines::create_dataflow_graph	session::Session::create_dataflow_graph
+pipelines::define_auto_cdc_flow	pipelines::DataflowGraph::define_auto_cdc_flow
+pipelines::define_flow	pipelines::DataflowGraph::define_flow
+pipelines::define_sql_graph_elements	pipelines::DataflowGraph::define_sql
+pipelines::start_run	pipelines::DataflowGraph::start_run
+pipelines::define_output	pipelines::DataflowGraph
+
+# Plans are the core's, except the specs the async API takes as options.
+plan::AsOfJoinDirection	options::AsOfDirection
+plan::AsOfJoinDirection::*	options::AsOfJoin::direction
+plan::AsOfJoinType	options::AsOfJoin::left_outer
+plan::AsOfJoinType::*	options::AsOfJoin::left_outer
+plan::JoinType	options::JoinType
+plan::ParseFormat	readwriter::ParseFormat
+plan::*	excluded: proto-level core builder
+
+profiler::*	excluded: Python-only
+progress::UnreturnedError	excluded: binding helper
+progress::set_unreturned_error_handler	excluded: binding helper
+
+# Readers and writers.
+readwriter::ReadType	excluded: proto-level core builder
+readwriter::TableSaveMethod	excluded: proto-level core builder
+readwriter::TableSaveMethod::*	excluded: proto-level core builder
+readwriter::SaveMode::from_str	readwriter::SaveMode::<FromStr>::from_str
+readwriter::SaveMode::to_proto	excluded: proto-level core builder
+readwriter::DataFrameReader::clear_format	excluded: PySpark-shaped variant
+readwriter::DataFrameReader::unset_option	excluded: PySpark-shaped variant
+readwriter::DataFrameWriter::clear_*	excluded: PySpark-shaped variant
+readwriter::DataFrameWriterV2::clear_provider	excluded: PySpark-shaped variant
+readwriter::DataFrameWriterV2::unset_table_property	excluded: PySpark-shaped variant
+readwriter::DataFrameWriterV2::partition_by	readwriter::DataFrameWriterV2::partitioned_by
+readwriter::*::get_*	excluded: binding getter
+readwriter::*::spark_session	excluded: binding getter
+
+resource::*	excluded: Python-only
+
+# Rows and values.
+row::StructValue	value::Row
+row::StructValue::fields	value::Row::names
+row::StructValue::new	value::Row::<FromIterator>::from_iter
+row::StructValue::*	value::Row::*
+row::Row::fields	value::Row::names
+row::Row::get_unchecked	value::Row::get
+row::Row::new	value::Row::<FromIterator>::from_iter
+row::Row::empty	value::Row::<FromIterator>::from_iter
+row::Row::shared_fields	excluded: binding helper
+row::Row::with_shared_fields	excluded: binding helper
+row::Row::<From>::from	value::Row::<FromIterator>::from_iter
+row::Row::<Display>::fmt	value::Row::<Debug>::fmt
+row::Value::<Display>::fmt	value::Value::<Debug>::fmt
+row::StructValue::<From>::from	value::Row::<FromIterator>::from_iter
+row::Value::as_*	value::Value
+row::Value::is_null	value::Value
+row::*	value::*
+
+# Rust UDFs: the payload, eval type and packer stay behind the async UDF builder.
+rust_udf::PythonPacker	excluded: Python-only
+rust_udf::PythonPacker::*	excluded: Python-only
+rust_udf::UserDefinedFunction::*payload*	excluded: Python-only
+rust_udf::UserDefinedFunction::with_eval_type	excluded: Python-only
+rust_udf::UserDefinedFunction::with_packer	excluded: Python-only
+rust_udf::UserDefinedFunction::with_python_ver	excluded: Python-only
+rust_udf::UserDefinedFunction::name	excluded: binding getter
+rust_udf::UserDefinedFunction::batch_problem	excluded: binding helper
+rust_udf::UserDefinedFunction::registration_expression	excluded: proto-level core builder
+rust_udf::UserDefinedFunction::to_expression	excluded: proto-level core builder
+wasm_udf::PythonPacker	excluded: Python-only
+wasm_udf::UdfRegistration	rust_udf::UdfRegistration
+wasm_udf::UserDefinedFunction	rust_udf::UserDefinedFunction
+wasm_udf::udf	rust_udf::udf
+
+# The session: a builder connects; tags belong to a handle; progress and the hook are set on the builder.
+session::SparkSession	session::Session
+session::SparkSession::range_full	session::Session::range
+session::SparkSession::sql_with_args	session::Session::sql
+session::SparkSession::sql_with_references	session::Session::sql
+session::SparkSession::add_artifact	session::Session::add_artifacts
+session::SparkSession::add_artifacts_with	session::Session::add_artifacts
+session::SparkSession::add_tag	session::Session::with_tag
+session::SparkSession::remove_tag	session::Session::with_tag
+session::SparkSession::clear_tags	session::Session::with_tag
+session::SparkSession::check_tag	session::Session::with_tag
+session::SparkSession::copy_thread_tags	session::Session::with_tag
+session::SparkSession::share_thread_tags	session::Session::with_tag
+session::SparkSession::get_tags	session::Session::tags
+session::SparkSession::close	session::Session::stop
+session::SparkSession::interrupt_operation_async	session::Session::interrupt_operation
+session::SparkSession::register_progress_handler	session::SessionBuilder::on_progress
+session::SparkSession::remove_progress_handler	session::SessionBuilder::on_progress
+session::SparkSession::clear_progress_handlers	session::SessionBuilder::on_progress
+session::SparkSession::set_execute_plan_hook	session::SessionBuilder::execute_plan_hook
+session::SparkSession::last_execution_info	stream::RecordBatchStream::execution_info
+session::SparkSession::empty_data_frame	session::Session::create_dataframe
+session::SparkSession::clone_session_with_id	session::Session::clone_session
+session::SparkSession::register_java_function_with	session::Session::register_java_function
+session::SparkSession::sql_without_running	excluded: binding helper
+session::SparkSession::register_fallible_progress_handler	excluded: binding helper
+session::SparkSession::set_observation_metrics_check	excluded: binding helper
+session::SparkSession::arrow_input_options	excluded: binding helper
+session::SparkSession::create_dataframe_with_options	excluded: binding helper
+session::SparkSession::create_dataframe_*_with_options	excluded: binding helper
+session::SparkSession::create_dataframe_from_columns	excluded: binding helper
+session::SparkSession::running_operation_id	excluded: binding getter
+session::SparkSession::build_resource_profile	excluded: Python-only
+session::SparkSession::profile	excluded: Python-only
+session::SparkSession::register_data_source	excluded: Python-only
+session::SparkSession::register_table_function	excluded: Python-only
+session::SparkSession::set_python_accumulator_handler	excluded: Python-only
+session::SparkSession::execute_command_proto	excluded: proto-level core builder
+session::SparkSession::release_session	session::Session::stop
+session::SparkSession::new_session	session::Session::builder
+session::SparkSession::create_dataframe_from_inline_arrow_ipc	excluded: binding helper
+session::SparkSession::json_to_ddl	excluded: binding helper
+session::SparkSession::parse_ddl	excluded: binding helper
+session::SparkSession::is_same_session	excluded: binding helper
+session::SparkSession::set_server_session_id	excluded: binding helper
+session::SparkSession::host	excluded: binding getter
+session::SparkSession::server_session_id	excluded: binding getter
+session::SparkSession::register_function	excluded: proto-level core builder
+session::SparkSession::add_global_user_context_extension	excluded: not in the async API yet; follow-up (own design)
+session::SparkSession::add_threadlocal_user_context_extension	excluded: not in the async API yet; follow-up (own design)
+session::SparkSession::clear_user_context_extensions	excluded: not in the async API yet; follow-up (own design)
+session::SparkSession::copy_threadlocal_user_context_extensions	excluded: not in the async API yet; follow-up (own design)
+session::SparkSession::global_user_context_extensions	excluded: not in the async API yet; follow-up (own design)
+session::SparkSession::remove_user_context_extension	excluded: not in the async API yet; follow-up (own design)
+session::SparkSession::share_threadlocal_user_context_extensions	excluded: not in the async API yet; follow-up (own design)
+session::SparkSession::threadlocal_user_context_extensions	excluded: not in the async API yet; follow-up (own design)
+session::SparkSession::*	session::Session::*
+session::SparkSessionBuilder	session::SessionBuilder
+session::SparkSessionBuilder::get_or_create	session::SessionBuilder::connect
+session::SparkSessionBuilder::new	session::Session::builder
+session::SparkSessionBuilder::*	session::SessionBuilder::*
+session::ExecutionInfo	stream::ExecutionInfo
+session::ProgressHandler	session::SessionBuilder::on_progress
+session::ObservationMetricsCheck	excluded: binding helper
+session::StopLockHold	excluded: binding helper
+session::StopLockHold::*	excluded: binding helper
+session::enter_stop_lock	excluded: binding helper
+session::SharedTags	session::Session::with_tag
+session::decimal_str_to_unscaled	value::Decimal::<FromStr>::from_str
+session::rows_to_arrow_batch	excluded: binding helper
+
+storage::StorageLevelExt	actions::StorageLevel
+
+# Structured streaming: events() is a Stream of the session's query events.
+streaming::DataStreamWriter::foreach	excluded: the protocol takes only Python or Scala functions
+streaming::DataStreamWriter::foreach_batch	excluded: the protocol takes only Python or Scala functions
+streaming::DataStreamWriter::start_with_event_handler	excluded: binding helper
+streaming::DataStreamWriter::to_table_with_event_handler	excluded: binding helper
+streaming::DataStreamReader::clear_format	excluded: PySpark-shaped variant
+streaming::DataStreamReader::unset_option	excluded: PySpark-shaped variant
+streaming::*::get_*	excluded: binding getter
+streaming::*::spark_session	excluded: binding getter
+streaming::StreamingQuery::from_parts	excluded: binding helper
+streaming::StreamingQueryManager::register_python_listener	excluded: Python-only
+streaming::StreamingQueryManager::unregister_python_listener	excluded: Python-only
+streaming::StreamingQueryManager::listener_event_stream	streaming::StreamingQueryManager::events
+streaming::StreamingQueryManager::add_listener	excluded: client listener bus
+streaming::StreamingQueryManager::remove_listener*	excluded: client listener bus
+streaming::StreamingQueryManager::listeners	excluded: client listener bus
+streaming::StreamingQueryManager::discard_listener	excluded: client listener bus
+streaming::StreamingQueryManager::close	excluded: client listener bus
+streaming::StreamingQueryListener	excluded: client listener bus
+streaming::ListenerEventStream	streaming::QueryEvents
+streaming::ListenerEventStream::<Iterator>::next	streaming::QueryEvents::<Stream>::poll_next
+streaming::StreamingQueryListenerEvent	streaming::QueryEvent
+streaming::QUERY_*_EVENT	streaming::QueryEvent
+streaming::StreamingQueryStatus	streaming::QueryStatus
+streaming::StreamingQueryException	streaming::StreamingQuery::exception
+streaming::Trigger::to_proto	excluded: proto-level core builder
+
+# Table arguments and table-valued functions.
+table_arg::TableArg	tvf::TableArg
+table_arg::TableArg::check_order_by	tvf::PartitionedTableArg::order_by
+table_arg::TableArg::check_partition_by	tvf::TableArg::partition_by
+table_arg::TableArg::check_with_single_partition	tvf::TableArg::with_single_partition
+table_arg::TableArg::order_by	tvf::PartitionedTableArg::order_by
+table_arg::TableArg::new	dataframe::DataFrame::as_table
+table_arg::TableArg::to_column	tvf::TableArg::<From>::from
+table_arg::TableArg::*	tvf::TableArg::*
+tvf::TableValuedFunction	tvf::TableFunctions
+tvf::TableValuedFunction::python_worker_logs	excluded: Python-only
+tvf::TableValuedFunction::udtf	excluded: Python-only
+tvf::TableValuedFunction::range	session::Session::range
+tvf::TableValuedFunction::spark_session	excluded: binding getter
+tvf::TableValuedFunction::*	tvf::TableFunctions::*
+
+types::DataType::tree_string_with_flags	excluded: binding helper
+types::TreeFlag	excluded: binding helper
+types::TreeStep	excluded: binding helper
+types::*Type	types::DataType
+udf::*	excluded: Python-only
+
+# Windows: Window builds the spec, and FrameBound is the core's.
+window::WindowSpec	window::Window
+window::WindowSpec::<Default>::default	window::Window::new
+window::WindowSpec::repr	excluded: binding helper
+window::WindowSpec::*	window::Window::*
+window::Window::current_row	window::FrameBound
+window::Window::unbounded_following	window::FrameBound
+window::Window::unbounded_preceding	window::FrameBound
+window::FrameType	window::Window
+
+# ML: the async API has the classes of this design, whose parameters its builders set.
+ml::MlOperator	excluded: proto-level core builder
+ml::MlOperator::*	excluded: proto-level core builder
+ml::OperatorType	excluded: proto-level core builder
+ml::OperatorType::*	excluded: proto-level core builder
+ml::Params	excluded: proto-level core builder
+ml::Params::from_proto	excluded: proto-level core builder
+ml::Params::get_param	excluded: proto-level core builder
+ml::Params::new	excluded: proto-level core builder
+ml::Params::set_param_bool	excluded: proto-level core builder
+ml::Params::set_param_double	excluded: proto-level core builder
+ml::Params::set_param_int	excluded: proto-level core builder
+ml::Params::set_param_string	excluded: proto-level core builder
+ml::Params::to_proto	excluded: proto-level core builder
+ml::Model	ml::Transformer
+ml::LogisticRegression::feature_col	ml::LogisticRegression::features_col
+ml::LogisticRegression::set_feature_col	ml::LogisticRegression::features_col
+ml::Pipeline::set_stages	ml::Pipeline::stage
+ml::Pipeline::stages	ml::Pipeline::stage
+ml::CrossValidator::<Default>::default	ml::CrossValidator::new
+ml::*::set_*	ml::*::*
+
+# Everything else of the same path.
+*	*
+
+# The trait methods by which the design's ML classes build their operators.
+ml::BinaryClassificationEvaluator::<Evaluator>::operator	excluded: proto-level core builder
+ml::BinaryClassificationEvaluator::<Evaluator>::params	excluded: proto-level core builder
+ml::MulticlassClassificationEvaluator::<Evaluator>::operator	excluded: proto-level core builder
+ml::MulticlassClassificationEvaluator::<Evaluator>::params	excluded: proto-level core builder
+ml::RegressionEvaluator::<Evaluator>::operator	excluded: proto-level core builder
+ml::RegressionEvaluator::<Evaluator>::params	excluded: proto-level core builder
+ml::CrossValidator::<Estimator>::fit_impl	excluded: proto-level core builder
+ml::CrossValidator::<Estimator>::operator*	excluded: proto-level core builder
+ml::CrossValidator::<Estimator>::params*	excluded: proto-level core builder
+ml::LinearRegression::<Estimator>::*	excluded: proto-level core builder
+ml::LinearSVC::<Estimator>::*	excluded: proto-level core builder
+ml::LogisticRegression::<Estimator>::*	excluded: proto-level core builder
+ml::MaxAbsScaler::<Estimator>::*	excluded: proto-level core builder
+ml::Pipeline::<Estimator>::fit_impl	excluded: proto-level core builder
+ml::Pipeline::<Estimator>::operator*	excluded: proto-level core builder
+ml::Pipeline::<Estimator>::params*	excluded: proto-level core builder
+ml::StandardScaler::<Estimator>::*	excluded: proto-level core builder
+ml::StringIndexer::<Estimator>::*	excluded: proto-level core builder
+ml::VectorAssembler::<Transformer>::*	excluded: proto-level core builder
+ml::CrossValidatorModel::<Model>::clone_box	excluded: proto-level core builder
+ml::CrossValidatorModel::<Transformer>::operator*	excluded: proto-level core builder
+ml::CrossValidatorModel::<Transformer>::params*	excluded: proto-level core builder
+ml::CrossValidatorModel::<Transformer>::transform_impl	excluded: proto-level core builder
+ml::LinearRegressionModel::<Model>::clone_box	excluded: proto-level core builder
+ml::LinearRegressionModel::<Transformer>::*	excluded: proto-level core builder
+ml::LinearSVCModel::<Model>::clone_box	excluded: proto-level core builder
+ml::LinearSVCModel::<Transformer>::*	excluded: proto-level core builder
+ml::LogisticRegressionModel::<Model>::clone_box	excluded: proto-level core builder
+ml::LogisticRegressionModel::<Transformer>::*	excluded: proto-level core builder
+ml::MaxAbsScalerModel::<Model>::clone_box	excluded: proto-level core builder
+ml::MaxAbsScalerModel::<Transformer>::*	excluded: proto-level core builder
+ml::PipelineModel::<Model>::clone_box	excluded: proto-level core builder
+ml::PipelineModel::<Transformer>::operator*	excluded: proto-level core builder
+ml::PipelineModel::<Transformer>::params*	excluded: proto-level core builder
+ml::PipelineModel::<Transformer>::transform_impl	excluded: proto-level core builder
+ml::StandardScalerModel::<Model>::clone_box	excluded: proto-level core builder
+ml::StandardScalerModel::<Transformer>::*	excluded: proto-level core builder
+ml::StringIndexerModel::<Model>::clone_box	excluded: proto-level core builder
+ml::StringIndexerModel::<Transformer>::*	excluded: proto-level core builder
+
+ml::*	excluded: added upstream after the design; follow-up

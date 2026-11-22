@@ -229,12 +229,15 @@ See [Rust UDFs via WebAssembly](udfs.md) for the full story.
 
 ## Design principles
 
-1. **Don't fork PySpark's semantics** - mirror the public API and match the
-   reference client's protobuf output, verified by golden-proto tests.
-2. **One core, thin front-ends** - the Python package adds no client logic the
-   Rust API doesn't already have.
-3. **Correctness is gated in CI** - golden-proto tests guard plan building; the
-   official Apache Spark Connect test suite guards transport and Arrow paths (see
+1. **Don't fork PySpark's semantics** - every front end matches the reference
+   client's protobuf output, verified by golden-proto and plan-equality tests, and
+   the PySpark-shaped API also mirrors PySpark's public API.
+2. **One core, thin front-ends** - no front end adds client logic the core lacks,
+   and the Python package adds none to the PySpark-shaped Rust API.
+3. **Correctness is gated in CI** - golden-proto tests guard plan building, and
+   plan-equality tests hold the async API's plans to the synchronous API's; the
+   official Apache Spark Connect test suite guards transport and Arrow paths, and
+   the async API's decoding, cancellation and end-to-end tests guard its own (see
    the CI notes under `dev/design/`).
 4. **Version = Spark version** - the crate/wheel version tracks the Spark release
    it targets, so the number tells you which Spark it speaks.
