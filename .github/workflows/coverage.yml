@@ -175,6 +175,14 @@ jobs:
               --test e2e_linear_svc --test e2e_linear_regression --test e2e_generalized_linear_regression --test e2e_remaining_classifiers --test e2e_remaining_regressors --test e2e_kmeans --test e2e_bisecting_kmeans --test e2e_gaussian_mixture --test e2e_remaining_clustering --test e2e_ml_features --test e2e_frequent_patterns --test e2e_als --test e2e_evaluators --test e2e_statistics --test e2e_ml_object --test e2e_feature_models --test e2e_fpm_recommendation_evaluation --test e2e_ml_regression_api --test e2e_ml_clustering_api --test e2e_decision_tree_regressor --test e2e_decision_tree_classifier --test e2e_gbt_regressor --test e2e_naive_bayes --test e2e_gbt_classifier --test e2e_random_forest --test e2e_random_forest_regressor \
               --test e2e_classification_misc_api \
               -- --test-threads=1
+          # The async crate's live tests, which the connect-e2e job of build_python_connect.yml
+          # runs too: keep the two lists in sync.
+          SPARK_REMOTE=sc://localhost:15002 \
+            cargo llvm-cov --no-cfg-coverage --no-report -p apache-spark-connect-async --features blocking \
+              --test e2e_actions --test e2e_blocking --test e2e_blocking_streaming_ml_pipelines \
+              --test e2e_catalog --test e2e_dataframe --test e2e_ml --test e2e_pipelines \
+              --test e2e_session --test e2e_streaming --test e2e_types \
+              -- --test-threads=1
           cargo llvm-cov report --json --output-path coverage-rust-llvm.json
           # Per-file table into the job log, so coverage regressions are easy to see
           # (which file dropped) without downloading the JSON artifact.
