@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use spark_connect_core::actions::{self, boxed};
+use spark_connect_core::artifact::forward_to_fs_artifact_name;
 use spark_connect_core::channel::{
     ChannelBuilder, PARAM_SESSION_ID, PARAM_TOKEN, PARAM_USER_AGENT, PARAM_USER_ID, PARAM_USE_SSL,
 };
@@ -14,14 +15,17 @@ use spark_connect_core::client::SparkConnectClient;
 use spark_connect_core::error::SparkError;
 use spark_connect_core::execution::check_tag;
 use spark_connect_core::plan::{LogicalPlan, PlanIds};
-use spark_connect_proto::ExecutePlanRequest;
+use spark_connect_core::types::DataType;
+use spark_connect_proto::{self as proto, ExecutePlanRequest};
 use tokio::sync::OnceCell;
 
+use crate::column::{IntoDataType, TypeOrDdl};
 use crate::dataframe::DataFrame;
 use crate::error::{Error, Result};
 use crate::options::RangeSpec;
-use crate::progress::{Callback, ProgressHandler, ProgressUpdate};
+use crate::progress::{Callback, Observations, ProgressHandler, ProgressUpdate};
 use crate::sql::Sql;
+use crate::stream;
 use crate::tvf::TableFunctions;
 
 /// A session with a Spark Connect server.
@@ -230,6 +234,51 @@ impl Session {
         }
     }
 
+    /// Uploads the local file `local_path` for the server to write to `dest_path`, an absolute
+    /// path of the file system that the server uses, such as a distributed one.
+    pub fn copy_from_local_to_fs(
+        &self,
+        local_path: impl Into<String>,
+        dest_path: impl Into<String>,
+    ) -> impl Future<Output = Result<()>> + Send + 'static {
+        let client = self.client();
+        let local_path = local_path.into();
+        let dest_path: String = dest_path.into();
+        let name = forward_to_fs_artifact_name(&dest_path);
+        async move { Ok(boxed(|| client.add_named_artifact(&name, &local_path)).await?) }
+    }
+
+    /// Registers the Java UDF of the JVM class `class_name` under `name`, so that the session's
+    /// SQL and [`call_udf`](crate::functions::call_udf) can call it. The class must be on the
+    /// server's classpath, where [`Session::add_artifacts`] can add its jar. Awaiting the
+    /// registration sends it.
+    ///
+    /// Without [`return_type`](RegisterJavaFunction::return_type), Spark infers the type of the
+    /// result from the class.
+    ///
+    /// ```no_run
+    /// # async fn run(session: spark_connect_async::Session) -> spark_connect_async::Result<()> {
+    /// session
+    ///     .register_java_function("str_len", "com.example.StrLen")
+    ///     .return_type("int")
+    ///     .await?;
+    /// let lengths = session.sql("SELECT str_len(name) FROM people").await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn register_java_function(
+        &self,
+        name: impl Into<String>,
+        class_name: impl Into<String>,
+    ) -> RegisterJavaFunction {
+        RegisterJavaFunction {
+            session: self.clone(),
+            name: name.into(),
+            class_name: class_name.into(),
+            kind: JavaFunctionKind::Scalar(None),
+        }
+    }
+
     /// The Spark version of the server. Only the first successful call asks the server.
     pub fn version(&self) -> impl Future<Output = Result<String>> + Send + 'static {
         let shared = Arc::clone(&self.shared);
@@ -241,6 +290,19 @@ impl Session {
                 })
                 .await?;
             Ok(version.clone())
+        }
+    }
+
+    /// A clone of the session on the server: a new session with a copy of the state that the
+    /// server keeps for this one, such as its SQL configurations, temporary views and functions.
+    /// Changes to either don't show in the other. Awaiting the clone sends it.
+    ///
+    /// The new session has the progress handlers and the execute-plan hook of this one, and its
+    /// handle has no tags. Stopping it releases only it.
+    pub fn clone_session(&self) -> CloneSession {
+        CloneSession {
+            session: self.clone(),
+            session_id: None,
         }
     }
 
@@ -532,6 +594,100 @@ impl IntoFuture for AddArtifacts {
     }
 }
 
+/// The registration of [`Session::register_java_function`]: await it to register the function.
+#[must_use = "a function is not registered until the registration is awaited"]
+pub struct RegisterJavaFunction {
+    session: Session,
+    name: String,
+    class_name: String,
+    kind: JavaFunctionKind,
+}
+
+enum JavaFunctionKind {
+    Scalar(Option<DataType>),
+    Aggregate,
+}
+
+impl RegisterJavaFunction {
+    /// The type of the function's result: a [`DataType`], or a type in Spark SQL's syntax such
+    /// as `"array<string>"`, which the server parses. It replaces
+    /// [`aggregate`](Self::aggregate).
+    pub fn return_type(mut self, return_type: impl IntoDataType) -> Self {
+        let return_type = match return_type.into_type_or_ddl() {
+            TypeOrDdl::Type(data_type) => data_type,
+            TypeOrDdl::Text(text) => DataType::Unparsed {
+                data_type_string: text,
+            },
+        };
+        self.kind = JavaFunctionKind::Scalar(Some(return_type));
+        self
+    }
+
+    /// Registers the class as an aggregate function, a UDAF, whose result type Spark takes from
+    /// the class. It replaces a [`return_type`](Self::return_type).
+    pub fn aggregate(mut self) -> Self {
+        self.kind = JavaFunctionKind::Aggregate;
+        self
+    }
+}
+
+impl IntoFuture for RegisterJavaFunction {
+    type Output = Result<()>;
+    type IntoFuture = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let (return_type, aggregate) = match self.kind {
+            JavaFunctionKind::Scalar(return_type) => (return_type, false),
+            JavaFunctionKind::Aggregate => (None, true),
+        };
+        let function = actions::session::java_function(
+            &self.name,
+            &self.class_name,
+            return_type.as_ref(),
+            aggregate,
+        );
+        let command = proto::command::CommandType::RegisterFunction(function);
+        stream::command(self.session, command, Observations::default())
+    }
+}
+
+/// The clone of [`Session::clone_session`]: await it for the new session.
+#[must_use = "a session is not cloned until the clone is awaited"]
+pub struct CloneSession {
+    session: Session,
+    session_id: Option<String>,
+}
+
+impl CloneSession {
+    /// The id of the new session, a UUID; by default, the server chooses one.
+    pub fn session_id(mut self, session_id: impl Into<String>) -> Self {
+        self.session_id = Some(session_id.into());
+        self
+    }
+}
+
+impl IntoFuture for CloneSession {
+    type Output = Result<Session>;
+    type IntoFuture = Pin<Box<dyn Future<Output = Result<Session>> + Send>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let CloneSession {
+            session,
+            session_id,
+        } = self;
+        Box::pin(async move {
+            let client = session.client();
+            let cloned = boxed(|| client.clone_session(session_id.as_deref())).await?;
+            let shared = &session.shared;
+            Ok(Session::new(
+                cloned,
+                shared.progress_handlers.to_vec(),
+                shared.hook.clone(),
+            ))
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -546,6 +702,8 @@ mod tests {
         assert_send_sync::<SessionBuilder>();
         assert_send_sync::<RuntimeConfig>();
         assert_send_sync::<AddArtifacts>();
+        assert_send_sync::<RegisterJavaFunction>();
+        assert_send_sync::<CloneSession>();
         assert_send_sync::<Error>();
         assert_send_sync::<crate::DataFrame>();
         assert_send_sync::<crate::sql::Sql>();
@@ -604,6 +762,9 @@ mod tests {
             assert_send_static(session.interrupt_tag("t"));
             assert_send_static(session.interrupt_operation("op"));
             assert_send_static(session.add_artifacts(["a.jar"]).into_future());
+            assert_send_static(session.copy_from_local_to_fs("a.txt", "/b.txt"));
+            assert_send_static(session.register_java_function("f", "F").into_future());
+            assert_send_static(session.clone_session().into_future());
             assert_send_static(session.version());
             assert_send_static(session.stop());
             assert_send_static(session.sql("SELECT 1").arg(1).into_future());

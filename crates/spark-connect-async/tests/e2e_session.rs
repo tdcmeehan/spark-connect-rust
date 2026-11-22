@@ -16,8 +16,8 @@
 // under the License.
 
 //! The session of the async API against a Spark Connect server at `SPARK_REMOTE`: its errors,
-//! statements, configuration, interrupts, progress and end; each test passes without running
-//! when it is not set.
+//! statements, configuration, interrupts, progress, clones, copies of files and end; each test
+//! passes without running when it is not set.
 
 use std::future::{Future, IntoFuture};
 use std::panic::AssertUnwindSafe;
@@ -45,12 +45,17 @@ async fn within<F: IntoFuture>(call: impl FnOnce() -> F) -> F::Output {
 /// reach it.
 fn url() -> Option<String> {
     let remote = std::env::var("SPARK_REMOTE").ok()?;
+    let id = new_session_id();
+    Some(format!("{remote}/;session_id={id};user_id=e2e_session"))
+}
+
+/// A UUID that no session of the server has yet.
+fn new_session_id() -> String {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    let id = format!(
+    format!(
         "00000000-0000-4000-8000-{:012x}",
         now.as_nanos() & 0xffff_ffff_ffff
-    );
-    Some(format!("{remote}/;session_id={id};user_id=e2e_session"))
+    )
 }
 
 async fn session() -> Option<Session> {
@@ -356,6 +361,79 @@ async fn the_progress_of_an_execution_reaches_the_handlers_of_the_session() {
             ),
             "{updates:?}"
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_clone_of_a_session_has_its_state_and_changes_apart_from_it() {
+    let Some(session) = session().await else {
+        return;
+    };
+    cleaned_up(&session, async {
+        let partitions = "spark.sql.shuffle.partitions";
+        within(|| session.conf().set(partitions, "7"))
+            .await
+            .unwrap();
+        let view = unique("g32_clone_view");
+        within(|| session.sql(format!("CREATE TEMPORARY VIEW {view} AS SELECT 1 AS a")))
+            .await
+            .unwrap();
+        let clone = within(|| session.clone_session()).await.unwrap();
+        cleaned_up(&clone, async {
+            assert_ne!(clone.session_id(), session.session_id());
+            assert_eq!(
+                within(|| clone.conf().get(partitions))
+                    .await
+                    .unwrap()
+                    .as_deref(),
+                Some("7")
+            );
+            assert_eq!(within(|| clone.table(&view).count()).await.unwrap(), 1);
+            assert_eq!(within(|| clone.range(2).count()).await.unwrap(), 2);
+            within(|| clone.conf().set(partitions, "9")).await.unwrap();
+            assert_eq!(
+                within(|| session.conf().get(partitions))
+                    .await
+                    .unwrap()
+                    .as_deref(),
+                Some("7")
+            );
+        })
+        .await;
+
+        let id = new_session_id();
+        let named = within(|| session.clone_session().session_id(&id))
+            .await
+            .unwrap();
+        cleaned_up(&named, async {
+            assert_eq!(named.session_id(), id);
+        })
+        .await;
+        assert!(within(|| session.clone_session().session_id("not-a-uuid"))
+            .await
+            .is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_copy_of_a_local_file_to_the_file_system_of_the_server_returns() {
+    let Some(session) = session().await else {
+        return;
+    };
+    cleaned_up(&session, async {
+        let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(unique("g32_copy"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.txt");
+        std::fs::write(&file, b"copied").unwrap();
+        let dest = dir.join("copied.txt");
+        // A server of one node refuses a destination on its local file system, after the upload.
+        let _ = within(|| {
+            session.copy_from_local_to_fs(file.to_str().unwrap(), dest.to_str().unwrap())
+        })
+        .await;
+        std::fs::remove_dir_all(&dir).unwrap();
     })
     .await;
 }

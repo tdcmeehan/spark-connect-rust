@@ -95,6 +95,12 @@ impl NamedArtifact {
     }
 }
 
+/// The name of the artifact that copies a file to `dest_path`, as the reference's
+/// `FORWARD_TO_FS_PREFIX + dest_path`: the prefix is followed by the absolute path itself.
+pub fn forward_to_fs_artifact_name(dest_path: &str) -> String {
+    format!("forward_to_fs{}", dest_path)
+}
+
 /// Checks the response of an artifact upload: every artifact passed its CRC check and, for
 /// a cache upload, every artifact of `expected_cache_names` was acknowledged.
 pub(crate) fn check_artifact_upload(

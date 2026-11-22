@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use spark_connect_core::actions;
+use spark_connect_core::artifact::forward_to_fs_artifact_name;
 use spark_connect_core::channel::ChannelBuilder;
 use spark_connect_core::client::{ExecutePlanHook, SparkConnectClient};
 use spark_connect_core::error::{Result, SparkError};
@@ -1480,12 +1481,6 @@ impl SparkSession {
     pub fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::SeqCst) || self.client.is_closed()
     }
-}
-
-/// The name of the artifact that copies a file to `dest_path`, as the reference's
-/// `FORWARD_TO_FS_PREFIX + dest_path`: the prefix is followed by the absolute path itself.
-fn forward_to_fs_artifact_name(dest_path: &str) -> String {
-    format!("forward_to_fs{}", dest_path)
 }
 
 impl Clone for SparkSession {

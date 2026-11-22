@@ -147,7 +147,9 @@ pub use rust_udf::UdfRegistration;
 pub use streaming::{DataStreamWriter, QueryEvents, StreamingQuery, StreamingQueryManager};
 
 use crate::error::{Error, Result};
-use crate::session::{AddArtifacts, RuntimeConfig as AsyncConfig};
+use crate::session::{
+    AddArtifacts, CloneSession, RegisterJavaFunction, RuntimeConfig as AsyncConfig,
+};
 use crate::sql::Sql;
 
 /// The runtime of every blocking call of the process, started by the first call. A runtime
@@ -252,6 +254,16 @@ impl Session {
     /// interrupted.
     pub fn interrupt_operation(&self, operation_id: impl Into<String>) -> Result<Vec<String>> {
         wait(self.0.interrupt_operation(operation_id))
+    }
+
+    /// Uploads the local file `local_path` for the server to write to `dest_path`, as
+    /// [`crate::Session::copy_from_local_to_fs`] does.
+    pub fn copy_from_local_to_fs(
+        &self,
+        local_path: impl Into<String>,
+        dest_path: impl Into<String>,
+    ) -> Result<()> {
+        wait(self.0.copy_from_local_to_fs(local_path, dest_path))
     }
 
     /// The Spark version of the server. Only the first successful call asks the server.
@@ -407,6 +419,22 @@ impl AddArtifacts {
     /// them.
     pub fn run(self) -> Result<()> {
         wait(self.into_future())
+    }
+}
+
+impl RegisterJavaFunction {
+    /// Registers the function, as awaiting the registration does, and blocks until the server
+    /// has it.
+    pub fn run(self) -> Result<()> {
+        wait(self.into_future())
+    }
+}
+
+impl CloneSession {
+    /// Clones the session, as awaiting the clone does, blocks until the server has made the
+    /// clone, and returns the blocking form of the new session.
+    pub fn run(self) -> Result<Session> {
+        wait(self.into_future()).map(Session)
     }
 }
 

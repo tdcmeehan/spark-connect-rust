@@ -22,17 +22,38 @@
 #[allow(dead_code)]
 mod server;
 
-use std::sync::Arc;
+use std::future::IntoFuture;
+use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
 use futures::FutureExt;
 use prost::Message;
 use spark_connect::session::SparkSession;
 use spark_connect_async::session::ArtifactKind;
+use spark_connect_async::types::DataType;
 use spark_connect_async::Session;
 use spark_connect_proto as proto;
 
 const SESSION_ID: &str = "00000000-0000-4000-8000-00000000005e";
+const CLONE_ID: &str = "00000000-0000-4000-8000-0000000c10e5";
+/// The id of the clone that the recording server makes when the client asks for none.
+const SERVER_CLONE_ID: &str = "00000000-0000-0000-0000-00000000c10e";
+
+/// The hook of the old API that adds the tag `hooked` to each execution.
+fn hooked_old(
+    mut request: proto::ExecutePlanRequest,
+) -> spark_connect_core::error::Result<proto::ExecutePlanRequest> {
+    request.tags.push("hooked".to_string());
+    Ok(request)
+}
+
+/// The hook of the async API that adds the tag `hooked` to each execution.
+fn hooked(
+    mut request: proto::ExecutePlanRequest,
+) -> spark_connect_async::Result<proto::ExecutePlanRequest> {
+    request.tags.push("hooked".to_string());
+    Ok(request)
+}
 
 struct Case {
     name: &'static str,
@@ -204,6 +225,179 @@ fn cases() -> Vec<Case> {
             },
         },
         Case {
+            name: "copy_from_local_to_fs",
+            old: |s| {
+                s.copy_from_local_to_fs(&artifact("d.txt"), "/data/d.txt")
+                    .unwrap()
+            },
+            new: |url| {
+                Box::pin(async move {
+                    let session = connect(url).await;
+                    let copy = session.copy_from_local_to_fs(artifact("d.txt"), "/data/d.txt");
+                    copy.await.unwrap();
+                })
+            },
+        },
+        Case {
+            name: "register_java_function",
+            old: |s| {
+                s.register_java_function("f", "com.example.F", None, false)
+                    .unwrap()
+            },
+            new: |url| {
+                Box::pin(async move {
+                    let session = connect(url).await;
+                    let register = session.register_java_function("f", "com.example.F");
+                    register.await.unwrap();
+                })
+            },
+        },
+        Case {
+            name: "register_java_function of a type in SQL's syntax",
+            old: |s| {
+                s.register_java_function("f", "com.example.F", Some("array<int>"), false)
+                    .unwrap()
+            },
+            new: |url| {
+                Box::pin(async move {
+                    let session = connect(url).await;
+                    let register = session.register_java_function("f", "com.example.F");
+                    register.return_type("array<int>").await.unwrap();
+                })
+            },
+        },
+        Case {
+            name: "register_java_function of a DataType",
+            old: |s| {
+                let long = Some(DataType::Long);
+                s.register_java_function_with("f", "com.example.F", long, false)
+                    .unwrap()
+            },
+            new: |url| {
+                Box::pin(async move {
+                    let session = connect(url).await;
+                    let register = session.register_java_function("f", "com.example.F");
+                    register.return_type(DataType::Long).await.unwrap();
+                })
+            },
+        },
+        Case {
+            name: "register_java_function of an aggregate",
+            old: |s| {
+                s.register_java_function("f", "com.example.F", None, true)
+                    .unwrap()
+            },
+            new: |url| {
+                Box::pin(async move {
+                    let session = connect(url).await;
+                    let register = session.register_java_function("f", "com.example.F");
+                    register.aggregate().await.unwrap();
+                })
+            },
+        },
+        Case {
+            name: "register_java_function, a return type after aggregate",
+            old: |s| {
+                s.register_java_function("f", "com.example.F", Some("int"), false)
+                    .unwrap()
+            },
+            new: |url| {
+                Box::pin(async move {
+                    let session = connect(url).await;
+                    let register = session.register_java_function("f", "com.example.F");
+                    register.aggregate().return_type("int").await.unwrap();
+                })
+            },
+        },
+        Case {
+            name: "register_java_function, aggregate after a return type",
+            old: |s| {
+                s.register_java_function("f", "com.example.F", None, true)
+                    .unwrap()
+            },
+            new: |url| {
+                Box::pin(async move {
+                    let session = connect(url).await;
+                    let register = session.register_java_function("f", "com.example.F");
+                    register.return_type("int").aggregate().await.unwrap();
+                })
+            },
+        },
+        Case {
+            name: "clone_session, then a call of the clone",
+            old: |s| drop(s.clone_session().unwrap().version().unwrap()),
+            new: |url| {
+                Box::pin(async move {
+                    let clone = connect(url).await.clone_session().await.unwrap();
+                    clone.version().await.unwrap();
+                })
+            },
+        },
+        Case {
+            name: "clone_session of an id, then a call of the clone",
+            old: |s| {
+                let clone = s.clone_session_with_id(Some(CLONE_ID)).unwrap();
+                drop(clone.version().unwrap())
+            },
+            new: |url| {
+                Box::pin(async move {
+                    let clone = connect(url).await.clone_session().session_id(CLONE_ID);
+                    clone.await.unwrap().version().await.unwrap();
+                })
+            },
+        },
+        Case {
+            name: "a clone of a tagged handle, then an execution of the clone",
+            old: |s| {
+                s.add_tag("etl").unwrap();
+                let clone = s.clone_session().unwrap();
+                clone
+                    .register_java_function("f", "com.example.F", None, false)
+                    .unwrap()
+            },
+            new: |url| {
+                Box::pin(async move {
+                    let tagged = connect(url).await.with_tag("etl").unwrap();
+                    let clone = tagged.clone_session().await.unwrap();
+                    let register = clone.register_java_function("f", "com.example.F");
+                    register.await.unwrap();
+                })
+            },
+        },
+        Case {
+            name: "a clone of a hooked session, then an execution of the clone",
+            old: |s| {
+                s.set_execute_plan_hook(Some(Arc::new(hooked_old)));
+                let clone = s.clone_session().unwrap();
+                clone
+                    .register_java_function("f", "com.example.F", None, false)
+                    .unwrap()
+            },
+            new: |url| {
+                Box::pin(async move {
+                    let builder = Session::builder().remote(url).execute_plan_hook(hooked);
+                    let clone = builder.connect().await.unwrap().clone_session();
+                    let clone = clone.await.unwrap();
+                    let register = clone.register_java_function("f", "com.example.F");
+                    register.await.unwrap();
+                })
+            },
+        },
+        Case {
+            name: "a stopped clone, then a call of the session",
+            old: |s| {
+                s.clone_session().unwrap().stop().unwrap();
+                drop(s.version().unwrap())
+            },
+            new: |url| {
+                Box::pin(async move {
+                    let session = connect(url).await;
+                    session.clone_session().await.unwrap().stop().await.unwrap();
+                    session.version().await.unwrap();
+                })
+            },
+        },
+        Case {
             name: "version, twice",
             old: |s| {
                 s.version().unwrap();
@@ -261,9 +455,10 @@ async fn the_session_api_sends_the_requests_of_the_old_api() {
     assert!(differ.is_empty(), "{}", differ.join("\n"));
 }
 
-/// Whether two recordings hold the same requests. prost encodes the entries of a map field in the
-/// order of its `HashMap`, which differs from map to map, so encodings that differ may still be
-/// the same message.
+/// Whether two recordings hold the same requests, but for the operation ids of executions, which
+/// the client chooses at random. prost encodes the entries of a map field in the order of its
+/// `HashMap`, which differs from map to map, so encodings that differ may still be the same
+/// message.
 fn same_requests(old: &[server::Entry], new: &[server::Entry]) -> bool {
     old.len() == new.len()
         && old.iter().zip(new).all(|(old, new)| {
@@ -272,13 +467,18 @@ fn same_requests(old: &[server::Entry], new: &[server::Entry]) -> bool {
         })
 }
 
-/// Whether two encodings of a request of `kind` decode to the same message.
+/// Whether two encodings of a request of `kind` decode to the same message, but for the operation
+/// id of an execution.
 fn same_message(kind: &str, old: &[u8], new: &[u8]) -> bool {
     fn decoded<M: Message + Default + PartialEq>(old: &[u8], new: &[u8]) -> bool {
         M::decode(old).unwrap() == M::decode(new).unwrap()
     }
+    let execution = |bytes: &[u8]| proto::ExecutePlanRequest {
+        operation_id: None,
+        ..proto::ExecutePlanRequest::decode(bytes).unwrap()
+    };
     match kind {
-        "ExecutePlanRequest" => decoded::<proto::ExecutePlanRequest>(old, new),
+        "ExecutePlanRequest" => execution(old) == execution(new),
         "AnalyzePlanRequest" => decoded::<proto::AnalyzePlanRequest>(old, new),
         "ConfigRequest" => decoded::<proto::ConfigRequest>(old, new),
         "AddArtifactsRequest" => decoded::<proto::AddArtifactsRequest>(old, new),
@@ -332,6 +532,85 @@ async fn a_stop_dropped_after_its_release_started_still_releases_the_session() {
     .unwrap();
     assert!(released);
     assert!(session.is_stopped());
+}
+
+#[tokio::test]
+async fn a_clone_is_a_session_of_the_id_it_was_given_and_the_session_keeps_its_own() {
+    let address = server::start(Arc::default());
+    let session = connect(format!("sc://{address}/;session_id={SESSION_ID}")).await;
+    let chosen = session.clone_session().await.unwrap();
+    let named = session.clone_session().session_id(CLONE_ID).await.unwrap();
+    assert_eq!(
+        [
+            session.session_id(),
+            chosen.session_id(),
+            named.session_id()
+        ],
+        [SESSION_ID, SERVER_CLONE_ID, CLONE_ID]
+    );
+}
+
+#[tokio::test]
+async fn the_executions_of_a_clone_report_to_the_progress_handlers_of_the_session() {
+    let address = server::start(Arc::default());
+    let updates = Arc::new(Mutex::new(0));
+    let seen = Arc::clone(&updates);
+    let session = Session::builder()
+        .remote(format!("sc://{address}/;session_id={SESSION_ID}"))
+        .on_progress(move |_| *seen.lock().unwrap() += 1)
+        .connect()
+        .await
+        .unwrap();
+    let clone = session.clone_session().await.unwrap();
+    clone.sql(server::REPORTS_PROGRESS).await.unwrap();
+    assert!(*updates.lock().unwrap() > 0);
+}
+
+#[tokio::test]
+async fn a_copy_of_a_missing_file_fails_as_in_the_old_api_and_sends_nothing() {
+    let recorder = Arc::new(server::Recorder::default());
+    let address = server::start(Arc::clone(&recorder));
+    let url = format!("sc://{address}/;session_id={SESSION_ID}");
+    let missing = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("never-written.txt");
+    let missing = missing.to_str().unwrap();
+    let old = SparkSession::builder()
+        .remote(&url)
+        .get_or_create()
+        .unwrap();
+    let old = old
+        .copy_from_local_to_fs(missing, "/data/m.txt")
+        .unwrap_err();
+    let copy = connect(url)
+        .await
+        .copy_from_local_to_fs(missing, "/data/m.txt");
+    assert_eq!(copy.await.unwrap_err().message(), old.message());
+    assert!(recorder.take().is_empty());
+}
+
+#[tokio::test]
+async fn the_copy_the_registration_and_the_clone_of_a_stopped_session_fail_and_send_nothing() {
+    let recorder = Arc::new(server::Recorder::default());
+    let address = server::start(Arc::clone(&recorder));
+    let session = connect(format!("sc://{address}/;session_id={SESSION_ID}")).await;
+    session.stop().await.unwrap();
+    recorder.take();
+    let errors = [
+        session
+            .copy_from_local_to_fs(artifact("e.txt"), "/data/e.txt")
+            .await
+            .err(),
+        session
+            .register_java_function("f", "com.example.F")
+            .await
+            .err(),
+        session.clone_session().await.err(),
+    ];
+    let classes: Vec<_> = errors
+        .iter()
+        .map(|error| error.as_ref().and_then(|error| error.error_class()))
+        .collect();
+    assert_eq!(classes, [Some("NO_ACTIVE_SESSION"); 3]);
+    assert!(recorder.take().is_empty());
 }
 
 /// A request to read with one option, `key` set to `value`.
@@ -602,10 +881,25 @@ mod conf_server {
 const FUTURE_SIZE_BOUND: usize = 16 * 1024;
 
 #[test]
-fn the_future_of_version_is_at_most_16_kib() {
+fn the_futures_of_the_session_are_at_most_16_kib() {
     fn size<R>(_: impl FnOnce(&Session) -> R) -> usize {
         std::mem::size_of::<R>()
     }
-    let version = size(|s| s.version());
-    assert!(version <= FUTURE_SIZE_BOUND, "{version}");
+    let sizes = [
+        ("version", size(|s| s.version())),
+        (
+            "copy_from_local_to_fs",
+            size(|s| s.copy_from_local_to_fs("a.txt", "/b.txt")),
+        ),
+        (
+            "register_java_function",
+            size(|s| s.register_java_function("f", "F").into_future()),
+        ),
+        ("clone_session", size(|s| s.clone_session().into_future())),
+    ];
+    let larger: Vec<_> = sizes
+        .iter()
+        .filter(|(_, size)| *size > FUTURE_SIZE_BOUND)
+        .collect();
+    assert!(larger.is_empty(), "{larger:?}");
 }

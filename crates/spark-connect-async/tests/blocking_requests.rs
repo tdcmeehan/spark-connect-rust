@@ -54,6 +54,7 @@ use spark_connect_async::{col, lit, DataFrame, Session, Value};
 use spark_connect_proto as proto;
 
 const SESSION_ID: &str = "00000000-0000-4000-8000-000000000b14";
+const CLONE_ID: &str = "00000000-0000-4000-8000-0000000c10e5";
 
 struct Case {
     name: &'static str,
@@ -179,6 +180,39 @@ fn session_cases() -> Vec<Case> {
                 .kind(ArtifactKind::File)
                 .run(),
             |a| a.add_artifacts([artifact()]).kind(ArtifactKind::File).await
+        ),
+        case!(
+            "copy_from_local_to_fs",
+            |b| b.copy_from_local_to_fs(artifact(), "/data/notes.txt"),
+            |a| a.copy_from_local_to_fs(artifact(), "/data/notes.txt").await
+        ),
+        case!(
+            "register_java_function",
+            |b| b
+                .as_async()
+                .register_java_function("f", "com.example.F")
+                .return_type("int")
+                .run(),
+            |a| a
+                .register_java_function("f", "com.example.F")
+                .return_type("int")
+                .await
+        ),
+        case!(
+            "clone_session, then a call of the clone",
+            |b| b
+                .as_async()
+                .clone_session()
+                .session_id(CLONE_ID)
+                .run()
+                .and_then(|clone| clone.version()),
+            |a| a
+                .clone_session()
+                .session_id(CLONE_ID)
+                .await
+                .unwrap()
+                .version()
+                .await
         ),
         case!("interrupt_all", |b| b.interrupt_all(), |a| a
             .interrupt_all()
